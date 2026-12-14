@@ -6,6 +6,7 @@ const NAMES = {
 };
 
 const $ = (id) => document.getElementById(id);
+$("ver").textContent += " / tester v4";
 const els = {};
 document.querySelectorAll("[data-btn]").forEach((e) => (els[e.dataset.btn] = e));
 
@@ -127,7 +128,17 @@ VTESTS.forEach((t) => {
 });
 renderV();
 
-$("vint").oninput = () => { $("vintv").textContent = $("vint").value + "%"; };
+function updateVInt() {
+  const el = $("vint");
+  const v = Number(el.value), min = Number(el.min), max = Number(el.max);
+  const ratio = (v - min) / (max - min);
+  $("vbubble").style.left = `calc(${ratio * 100}% + ${(0.5 - ratio) * 16}px)`; // 氣泡跟著滑桿圓點移動
+  $("vbubble").textContent = v + "%";
+  $("vintv").textContent = v + "%";
+}
+$("vint").addEventListener("input", updateVInt);
+$("vint").addEventListener("change", updateVInt);
+updateVInt();
 
 $("vtests").onclick = async (e) => {
   const run = e.target.dataset.run, mark = e.target.dataset.mark;

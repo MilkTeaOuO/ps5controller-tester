@@ -51,13 +51,16 @@
   button.mk { padding:5px 10px; font-size:13px; background:#2a2f3b; }
   .vres { font-size:13px; min-width:76px; color:var(--muted); }
   .vres.ok { color:var(--green); } .vres.bad { color:#ffb84d; }
-  input[type=range] { width:150px; vertical-align:middle; }
+  input[type=range] { width:200px; vertical-align:middle; margin:0; }
+  .vslider { position:relative; display:inline-block; padding-top:26px; vertical-align:middle; }
+  .vbubble { position:absolute; top:0; transform:translateX(-50%); background:var(--blue); color:#fff; font-size:12px; padding:2px 8px; border-radius:6px; pointer-events:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .vnum { font-size:16px; min-width:52px; display:inline-block; text-align:right; font-variant-numeric:tabular-nums; }
   #summary { font-size:16px; text-align:center; max-width:860px; margin:0 auto 12px; }
   #todo { font-size:13px; color:var(--muted); text-align:center; max-width:860px; margin:0 auto 16px; }
 </style>
 </head>
 <body>
-  <h1>DualSense 手把測試器</h1>
+  <h1>DualSense 手把測試器 <small id="ver" style="font-size:12px;color:#9aa3b5;font-weight:400">index v4</small></h1>
   <div id="status">請用 USB 或藍牙連接手把,然後按任意鍵喚醒。</div>
   <div class="legend">
     <span><span class="chip"></span>未按</span>
@@ -153,7 +156,10 @@
     <div class="card" style="flex-basis:100%">
       <h2>震動回饋測試(按「測試」後,請標記有沒有感覺到)</h2>
       <div class="vrow" style="border-top:0">
-        <label class="vname">強度 <input type="range" id="vint" min="10" max="100" value="100"> <span id="vintv">100%</span></label>
+        <div class="vname">強度
+          <span class="vslider"><span id="vbubble" class="vbubble">100%</span><input type="range" id="vint" min="1" max="100" step="1" value="100"></span>
+          <b id="vintv" class="vnum">100%</b>
+        </div>
         <button id="vstop" class="ghost">停止震動</button>
       </div>
       <div id="vtests"></div>
@@ -161,6 +167,13 @@
     </div>
   </div>
 
-  <script src="tester.js"></script>
+  <script>
+    // 有任何程式錯誤或 tester.js 載入失敗時,直接顯示在畫面上方
+    window.addEventListener("error", function (e) {
+      var s = document.getElementById("status");
+      if (s) { s.style.color = "#ffb84d"; s.textContent = "程式錯誤:" + (e.message || "tester.js 載入失敗(找不到檔案)"); }
+    }, true);
+  </script>
+  <script src="tester.js?v=4"></script>
 </body>
 </html>
