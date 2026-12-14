@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>PS5 手把測試器</title>
+<style>
+  body { font-family: system-ui, "Microsoft JhengHei", sans-serif; background:#14161c; color:#e8eaf0; margin:0; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  #status { color:#9aa3b5; margin-bottom:16px; }
+  .row { display:flex; gap:24px; flex-wrap:wrap; margin-bottom:20px; }
+  .card { background:#1e222b; border-radius:12px; padding:16px; }
+  h2 { font-size:14px; margin:0 0 12px; color:#9aa3b5; font-weight:600; }
+  #buttons { display:grid; grid-template-columns:repeat(6, 92px); gap:8px; }
+  .btn { position:relative; height:52px; border-radius:8px; background:#2a2f3b; display:flex; align-items:center;
+         justify-content:center; font-size:14px; overflow:hidden; border:2px solid transparent; }
+  .btn.tested { border-color:#2e7d4f; color:#8be0ac; }
+  .btn.down { background:#3d7eff; color:#fff; border-color:#9bbcff; }
+  .btn .bar { position:absolute; left:0; bottom:0; height:4px; background:#ffb84d; width:0; }
+  canvas { background:#14161c; border-radius:50%; display:block; }
+  .stick { text-align:center; font-size:13px; }
+  .stick .info { margin-top:6px; color:#9aa3b5; font-variant-numeric:tabular-nums; }
+  .ok { color:#8be0ac; } .wait { color:#ffb84d; }
+  button { background:#3d7eff; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button.ghost { background:#2a2f3b; }
+  .trig { width:160px; font-size:13px; margin-bottom:10px; }
+  .meter { height:10px; background:#2a2f3b; border-radius:5px; overflow:hidden; margin-top:4px; }
+  .meter > div { height:100%; width:0; background:#ffb84d; }
+  #summary { font-size:15px; margin-left:auto; align-self:center; }
+</style>
+</head>
+<body>
+  <h1>PS5 手把測試器</h1>
+  <div id="status">請用 USB 或藍牙連接手把,然後按任意鍵喚醒。</div>
+
+  <div class="row">
+    <div class="card">
+      <h2>按鍵(按過會變綠框 = 已測試正常)</h2>
+      <div id="buttons"></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card stick"><h2>左搖桿</h2><canvas id="ls" width="140" height="140"></canvas><div class="info" id="lsInfo"></div></div>
+    <div class="card stick"><h2>右搖桿</h2><canvas id="rs" width="140" height="140"></canvas><div class="info" id="rsInfo"></div></div>
+    <div class="card">
+      <h2>扳機(壓到底才算通過)</h2>
+      <div class="trig">L2 <span id="l2v">0.00</span><div class="meter"><div id="l2m"></div></div></div>
+      <div class="trig">R2 <span id="r2v">0.00</span><div class="meter"><div id="r2m"></div></div></div>
+    </div>
+    <div class="card">
+      <h2>其他</h2>
+      <p><button id="rumble">震動測試</button></p>
+      <p><button id="reset" class="ghost">重置測試結果</button></p>
+      <p><button id="hid" class="ghost">連接並讀取電量</button></p>
+      <div id="battery">電量:未連接</div>
+    </div>
+    <div id="summary"></div>
+  </div>
+
+  <script src="tester.js"></script>
+</body>
+</html>
