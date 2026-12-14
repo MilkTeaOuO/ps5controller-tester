@@ -6,7 +6,7 @@ const NAMES = {
 };
 
 const $ = (id) => document.getElementById(id);
-$("ver").textContent += " / tester v5";
+$("ver").textContent += " / tester v6";
 const els = {};
 document.querySelectorAll("[data-btn]").forEach((e) => (els[e.dataset.btn] = e));
 
@@ -163,6 +163,41 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+let hidLenOk = null, hidInfo = "";
+
+// 讀取手把描述檔裡每個輸出報告的資料長度(不含 report ID)
+function hidOutputReports() {
+  const map = new Map();
+  for (const c of hidDev.collections) {
+    for (const r of c.outputReports) {
+      const bits = (r.items || []).reduce((sum, i) => sum + i.reportSize * i.reportCount, 0);
+      map.set(r.reportId, Math.ceil(bits / 8));
+    }
+  }
+  return map;
+}
+
+function makeReportData(id, len, common) {
+  if (id === 0x02) {                           // USB
+    const d = new Uint8Array(len);
+    d.set(common.subarray(0, Math.min(47, len)));
+    return d;
+  }
+  const total = len + 1;                       // 藍牙 0x31:含 ID,最後 4 bytes 是 CRC32
+  const buf = new Uint8Array(total);
+  buf[0] = 0x31;
+  buf[1] = (hidSeq++ & 0x0f) << 4;
+  buf[2] = 0x10;
+  buf.set(common, 3);
+  const seed = new Uint8Array(total - 3);
+  seed[0] = 0xa2;
+  seed.set(buf.subarray(0, total - 4), 1);
+  const crc = crc32(seed);
+  buf[total - 4] = crc & 0xff; buf[total - 3] = (crc >>> 8) & 0xff;
+  buf[total - 2] = (crc >>> 16) & 0xff; buf[total - 1] = (crc >>> 24) & 0xff;
+  return buf.subarray(1);                      // WebHID 的資料不含 report ID
+}
+
 // strong / weak:0 ~ 1(strong = 左側重馬達,weak = 右側輕馬達)
 async function hidRumble(strong, weak) {
   if (!hidDev) throw new Error("WebHID 尚未連接");
@@ -171,23 +206,20 @@ async function hidRumble(strong, weak) {
   common[2] = Math.round(Math.max(0, Math.min(1, weak)) * 255);   // 右馬達(輕)
   common[3] = Math.round(Math.max(0, Math.min(1, strong)) * 255); // 左馬達(重)
   common[38] = 0x04;                           // valid_flag2:新版韌體的 vibration2
-  if (!hidBT) {
-    const data = new Uint8Array(62);           // USB:report 0x02,共 63 bytes(含 ID)
-    data.set(common, 0);
-    await hidDev.sendReport(0x02, data);
-  } else {
-    const buf = new Uint8Array(78);            // 藍牙:report 0x31,共 78 bytes(含 ID 與 CRC32)
-    buf[0] = 0x31;
-    buf[1] = (hidSeq++ & 0x0f) << 4;
-    buf[2] = 0x10;
-    buf.set(common, 3);
-    const seed = new Uint8Array(75);
-    seed[0] = 0xa2;
-    seed.set(buf.subarray(0, 74), 1);
-    const crc = crc32(seed);
-    buf[74] = crc & 0xff; buf[75] = (crc >>> 8) & 0xff; buf[76] = (crc >>> 16) & 0xff; buf[77] = (crc >>> 24) & 0xff;
-    await hidDev.sendReport(0x31, buf.subarray(1));
+  const id = hidBT ? 0x31 : 0x02;
+  const descLen = hidOutputReports().get(id);
+  const cands = [...new Set([hidLenOk, descLen, hidBT ? 77 : 47, hidBT ? 546 : 62].filter(Boolean))];
+  const tried = [];
+  for (const len of cands) {
+    try {
+      await hidDev.sendReport(id, makeReportData(id, len, common));
+      hidLenOk = len;
+      return;
+    } catch (e) {
+      tried.push(`${len}B(${e.message})`);
+    }
   }
+  throw new Error(`寫入失敗,報告 0x${id.toString(16).padStart(2, "0")} 已試長度:${tried.join("、")}`);
 }
 // 外型仿 Gamepad 的 vibrationActuator,讓上面的測試可以共用
 const hidActuator = {
@@ -211,7 +243,7 @@ function getActuator() {
 
 function updateDiag() {
   const gp = pad ? `Gamepad:已偵測(瀏覽器震動:${pad.vibrationActuator ? "支援" : "不支援"})` : "Gamepad:未偵測到手把";
-  const hd = hidDev ? `WebHID:已連接(${hidBT ? "藍牙" : "USB"})` : "WebHID:未連接";
+  const hd = hidDev ? `WebHID:已連接(${hidBT ? "藍牙" : "USB"}) ${hidInfo}${hidLenOk ? "|寫入長度 " + hidLenOk + "B 成功" : ""}` : "WebHID:未連接";
   $("vdiag").textContent = gp + "  ｜  " + hd;
 }
 
@@ -235,7 +267,7 @@ $("vtests").onclick = async (e) => {
   $("vmsg").textContent = "";
   const k = Number($("vint").value) / 100;
   try { await VTESTS.find((t) => t.id === run).run(act, k); }
-  catch (err) { $("vmsg").textContent = "震動失敗:" + err.message; }
+  catch (err) { $("vmsg").textContent = "震動失敗:" + (err.name ? err.name + ": " : "") + err.message; }
 };
 
 $("vstop").onclick = async () => {
@@ -259,6 +291,8 @@ async function attachHid(device) {
   if (hidDev) hidDev.removeEventListener("inputreport", onHidReport);
   hidDev = device;
   hidBT = device.collections.some((c) => c.outputReports.some((r) => r.reportId === 0x31));
+  hidLenOk = null;
+  hidInfo = "輸出報告:" + ([...hidOutputReports()].map(([id, n]) => `0x${id.toString(16).padStart(2, "0")}=${n}B`).join(" ") || "無");
   try { await device.receiveFeatureReport(0x05); } catch (e) {} // 藍牙需先讀,手把才送完整封包
   device.addEventListener("inputreport", onHidReport);
   $("battery").textContent = `電量:讀取中…(WebHID 已連接:${hidBT ? "藍牙" : "USB"})`;
