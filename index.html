@@ -44,6 +44,7 @@
   .ok { color:var(--green); } .wait { color:#ffb84d; }
   button { background:var(--blue); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; margin:0 6px 8px 0; }
   button.ghost { background:#2a2f3b; }
+  select { background:#2a2f3b; color:#e8eaf0; border:0; border-radius:6px; padding:5px 8px; font-size:13px; margin-left:6px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
   .vrow { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:7px 0; border-top:1px solid #2a2f3b; }
   .vname { flex:1 1 200px; font-size:14px; }
@@ -60,7 +61,7 @@
 </style>
 </head>
 <body>
-  <h1>DualSense 手把測試器 <small id="ver" style="font-size:12px;color:#9aa3b5;font-weight:400">index v4</small></h1>
+  <h1>DualSense 手把測試器 <small id="ver" style="font-size:12px;color:#9aa3b5;font-weight:400">index v5</small></h1>
   <div id="status">請用 USB 或藍牙連接手把,然後按任意鍵喚醒。</div>
   <div class="legend">
     <span><span class="chip"></span>未按</span>
@@ -150,7 +151,7 @@
     <div class="card">
       <h2>其他</h2>
       <button id="reset" class="ghost">重置測試結果</button>
-      <button id="hid" class="ghost">連接並讀取電量</button>
+      <button id="hid" class="ghost">連接手把(WebHID:電量/震動)</button>
       <div class="mono" id="battery">電量:未連接</div>
     </div>
     <div class="card" style="flex-basis:100%">
@@ -160,8 +161,12 @@
           <span class="vslider"><span id="vbubble" class="vbubble">100%</span><input type="range" id="vint" min="1" max="100" step="1" value="100"></span>
           <b id="vintv" class="vnum">100%</b>
         </div>
+        <label class="vname" style="flex:0 1 auto">震動方式
+          <select id="vmode"><option value="auto">自動</option><option value="gp">瀏覽器 Gamepad</option><option value="hid">WebHID</option></select>
+        </label>
         <button id="vstop" class="ghost">停止震動</button>
       </div>
+      <div class="mono" id="vdiag" style="color:var(--muted);font-size:13px;padding:4px 0 8px"></div>
       <div id="vtests"></div>
       <div class="mono wait" id="vmsg"></div>
     </div>
@@ -174,6 +179,6 @@
       if (s) { s.style.color = "#ffb84d"; s.textContent = "程式錯誤:" + (e.message || "tester.js 載入失敗(找不到檔案)"); }
     }, true);
   </script>
-  <script src="tester.js?v=4"></script>
+  <script src="tester.js?v=5"></script>
 </body>
 </html>

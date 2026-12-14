@@ -6,7 +6,7 @@ const NAMES = {
 };
 
 const $ = (id) => document.getElementById(id);
-$("ver").textContent += " / tester v4";
+$("ver").textContent += " / tester v5";
 const els = {};
 document.querySelectorAll("[data-btn]").forEach((e) => (els[e.dataset.btn] = e));
 
@@ -88,6 +88,7 @@ function loop() {
     const left = Object.entries(NAMES).filter(([i]) => !tested.has(Number(i))).map(([, n]) => n);
     $("todo").textContent = left.length ? "尚未測試的按鍵:" + left.join("、") : "所有按鍵都已測試完成 ✓";
   }
+  updateDiag();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -140,6 +141,80 @@ $("vint").addEventListener("input", updateVInt);
 $("vint").addEventListener("change", updateVInt);
 updateVInt();
 
+// ===== WebHID:電量 + 直接控制 DualSense 馬達 =====
+const HID_FILTERS = [
+  { vendorId: 0x054c, productId: 0x0ce6 }, // DualSense
+  { vendorId: 0x054c, productId: 0x0df2 }, // DualSense Edge
+];
+let hidDev = null, hidBT = false, hidSeq = 0;
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// strong / weak:0 ~ 1(strong = 左側重馬達,weak = 右側輕馬達)
+async function hidRumble(strong, weak) {
+  if (!hidDev) throw new Error("WebHID 尚未連接");
+  const common = new Uint8Array(47);
+  common[0] = 0x01 | 0x02;                     // valid_flag0:compatible vibration + haptics select
+  common[2] = Math.round(Math.max(0, Math.min(1, weak)) * 255);   // 右馬達(輕)
+  common[3] = Math.round(Math.max(0, Math.min(1, strong)) * 255); // 左馬達(重)
+  common[38] = 0x04;                           // valid_flag2:新版韌體的 vibration2
+  if (!hidBT) {
+    const data = new Uint8Array(62);           // USB:report 0x02,共 63 bytes(含 ID)
+    data.set(common, 0);
+    await hidDev.sendReport(0x02, data);
+  } else {
+    const buf = new Uint8Array(78);            // 藍牙:report 0x31,共 78 bytes(含 ID 與 CRC32)
+    buf[0] = 0x31;
+    buf[1] = (hidSeq++ & 0x0f) << 4;
+    buf[2] = 0x10;
+    buf.set(common, 3);
+    const seed = new Uint8Array(75);
+    seed[0] = 0xa2;
+    seed.set(buf.subarray(0, 74), 1);
+    const crc = crc32(seed);
+    buf[74] = crc & 0xff; buf[75] = (crc >>> 8) & 0xff; buf[76] = (crc >>> 16) & 0xff; buf[77] = (crc >>> 24) & 0xff;
+    await hidDev.sendReport(0x31, buf.subarray(1));
+  }
+}
+// 外型仿 Gamepad 的 vibrationActuator,讓上面的測試可以共用
+const hidActuator = {
+  playEffect: async (_type, p) => {
+    await hidRumble(p.strongMagnitude ?? 0, p.weakMagnitude ?? 0);
+    await sleep(p.duration ?? 100);
+    await hidRumble(0, 0);
+    return "complete";
+  },
+  reset: () => hidRumble(0, 0),
+};
+
+function getActuator() {
+  const mode = $("vmode").value;
+  const gp = pad?.vibrationActuator || null;
+  const hid = hidDev ? hidActuator : null;
+  if (mode === "gp") return gp;
+  if (mode === "hid") return hid;
+  return gp || hid;
+}
+
+function updateDiag() {
+  const gp = pad ? `Gamepad:已偵測(瀏覽器震動:${pad.vibrationActuator ? "支援" : "不支援"})` : "Gamepad:未偵測到手把";
+  const hd = hidDev ? `WebHID:已連接(${hidBT ? "藍牙" : "USB"})` : "WebHID:未連接";
+  $("vdiag").textContent = gp + "  ｜  " + hd;
+}
+
 $("vtests").onclick = async (e) => {
   const run = e.target.dataset.run, mark = e.target.dataset.mark;
   if (mark) {
@@ -149,9 +224,12 @@ $("vtests").onclick = async (e) => {
     return;
   }
   if (!run) return;
-  const act = pad?.vibrationActuator;
+  const act = getActuator();
   if (!act) {
-    $("vmsg").textContent = "偵測不到震動功能:請確認手把已連接並按過任意鍵,且使用 Chrome / Edge。";
+    const mode = $("vmode").value;
+    $("vmsg").textContent = mode === "gp" && pad
+      ? "瀏覽器沒有提供這支手把的震動功能,請把「震動方式」改成 WebHID,並先按「連接手把(WebHID)」授權。"
+      : "沒有可用的震動管道:請先按「連接手把(WebHID)」授權 DualSense,震動就會改由 WebHID 控制。";
     return;
   }
   $("vmsg").textContent = "";
@@ -160,46 +238,51 @@ $("vtests").onclick = async (e) => {
   catch (err) { $("vmsg").textContent = "震動失敗:" + err.message; }
 };
 
-$("vstop").onclick = () => { try { pad?.vibrationActuator?.reset(); } catch (e) {} };
-
-// ===== 重置 =====
-$("reset").onclick = () => {
-  tested.clear();
-  triggerMax = { 6: 0, 7: 0 };
-  range = { 0: [0, 0], 1: [0, 0], 2: [0, 0], 3: [0, 0] };
-  Object.keys(vmark).forEach((k) => delete vmark[k]);
-  renderV();
+$("vstop").onclick = async () => {
+  try { pad?.vibrationActuator?.reset(); } catch (e) {}
+  try { if (hidDev) await hidRumble(0, 0); } catch (e) {}
 };
 
-// ===== 電量(WebHID,次要功能)=====
+// ===== 電量 + WebHID 連接 =====
+function onHidReport(e) {
+  if (e.reportId !== 0x01 && e.reportId !== 0x31) return;
+  const idx = e.reportId === 0x31 ? 53 : 52; // 藍牙 53 / USB 52
+  if (e.data.byteLength <= idx) return;
+  const b = e.data.getUint8(idx);
+  const level = Math.min((b & 0x0f) * 10 + 5, 100);
+  const state = ["放電中", "充電中", "已充飽"][b >> 4] ?? "未知";
+  $("battery").textContent = `電量:${level}%(${state})`;
+}
+
+async function attachHid(device) {
+  if (!device.opened) await device.open();
+  if (hidDev) hidDev.removeEventListener("inputreport", onHidReport);
+  hidDev = device;
+  hidBT = device.collections.some((c) => c.outputReports.some((r) => r.reportId === 0x31));
+  try { await device.receiveFeatureReport(0x05); } catch (e) {} // 藍牙需先讀,手把才送完整封包
+  device.addEventListener("inputreport", onHidReport);
+  $("battery").textContent = `電量:讀取中…(WebHID 已連接:${hidBT ? "藍牙" : "USB"})`;
+}
+
 if (!navigator.hid) {
   $("hid").disabled = true;
   $("battery").textContent = "電量:此瀏覽器不支援 WebHID,請改用 Chrome 或 Edge";
+  $("vmode").querySelector('[value="hid"]').disabled = true;
+} else {
+  $("hid").onclick = async () => {
+    try {
+      const [device] = await navigator.hid.requestDevice({ filters: HID_FILTERS });
+      if (device) await attachHid(device);
+    } catch (err) {
+      $("battery").textContent = "電量:連接失敗(" + err.message + ")";
+    }
+  };
+  // 之前授權過的手把,重新整理後自動連上
+  navigator.hid.getDevices().then(async (list) => {
+    const d = list.find((x) => x.vendorId === 0x054c && (x.productId === 0x0ce6 || x.productId === 0x0df2));
+    if (d) { try { await attachHid(d); } catch (e) {} }
+  });
+  navigator.hid.addEventListener("disconnect", (e) => {
+    if (e.device === hidDev) { hidDev = null; $("battery").textContent = "電量:手把已中斷"; }
+  });
 }
-
-$("hid").onclick = async () => {
-  try {
-    const [device] = await navigator.hid.requestDevice({
-      filters: [
-        { vendorId: 0x054c, productId: 0x0ce6 }, // DualSense
-        { vendorId: 0x054c, productId: 0x0df2 }, // DualSense Edge
-      ],
-    });
-    if (!device) return;
-    if (!device.opened) await device.open();
-    try { await device.receiveFeatureReport(0x05); } catch (e) {} // 藍牙需先讀,手把才送完整封包
-
-    device.addEventListener("inputreport", (e) => {
-      if (e.reportId !== 0x01 && e.reportId !== 0x31) return;
-      const idx = e.reportId === 0x31 ? 53 : 52; // 藍牙 53 / USB 52
-      if (e.data.byteLength <= idx) return;
-      const b = e.data.getUint8(idx);
-      const level = Math.min((b & 0x0f) * 10 + 5, 100);
-      const state = ["放電中", "充電中", "已充飽"][b >> 4] ?? "未知";
-      $("battery").textContent = `電量:${level}%(${state})`;
-    });
-    $("battery").textContent = "電量:讀取中…";
-  } catch (err) {
-    $("battery").textContent = "電量:連接失敗(" + err.message + ")";
-  }
-};
