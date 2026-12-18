@@ -1,3 +1,9 @@
+// 程式發生錯誤時,直接顯示在畫面上方的狀態列
+window.addEventListener("error", (e) => {
+  const st = document.getElementById("status");
+  if (st && e.message) { st.style.color = "#ffb84d"; st.textContent = "程式錯誤:" + e.message; }
+});
+
 // ===== 按鍵名稱(Chrome 標準 mapping)=====
 const NAMES = {
   0: "✕", 1: "○", 2: "□", 3: "△", 4: "L1", 5: "R1", 6: "L2", 7: "R2",
@@ -6,7 +12,7 @@ const NAMES = {
 };
 
 const $ = (id) => document.getElementById(id);
-$("ver").textContent += " / tester v6";
+$("ver").textContent += " / tester v7";
 const els = {};
 document.querySelectorAll("[data-btn]").forEach((e) => (els[e.dataset.btn] = e));
 
@@ -84,10 +90,11 @@ function loop() {
     const trigDone = (triggerMax[6] > 0.95 ? 1 : 0) + (triggerMax[7] > 0.95 ? 1 : 0);
     const stickOk = (lok ? 1 : 0) + (rok ? 1 : 0);
     const vOk = VTESTS.filter((t) => vmark[t.id] === true).length;
-    $("summary").textContent = `按鍵 ${done}/${total}   搖桿 ${stickOk}/2   扳機 ${trigDone}/2   震動 ${vOk}/${VTESTS.length}`;
+    $("summary").textContent = `按鍵 ${done}/${total}   搖桿 ${stickOk}/2   扳機 ${trigDone}/2   震動 ${vOk}/${VTESTS.length}   扳機效果 ${TTESTS.filter((t) => tmark[t.id] === true).length}/${TTESTS.length}   觸控板 ${Math.round((tpCells.size / (TP_COLS * TP_ROWS)) * 100)}%`;
     const left = Object.entries(NAMES).filter(([i]) => !tested.has(Number(i))).map(([, n]) => n);
     $("todo").textContent = left.length ? "尚未測試的按鍵:" + left.join("、") : "所有按鍵都已測試完成 ✓";
   }
+  drawTouchpad();
   updateDiag();
   requestAnimationFrame(loop);
 }
@@ -198,14 +205,9 @@ function makeReportData(id, len, common) {
   return buf.subarray(1);                      // WebHID 的資料不含 report ID
 }
 
-// strong / weak:0 ~ 1(strong = 左側重馬達,weak = 右側輕馬達)
-async function hidRumble(strong, weak) {
+// 送出一包輸出報告(依手把回報的長度送出,失敗會自動換長度重試)
+async function hidSend(common) {
   if (!hidDev) throw new Error("WebHID 尚未連接");
-  const common = new Uint8Array(47);
-  common[0] = 0x01 | 0x02;                     // valid_flag0:compatible vibration + haptics select
-  common[2] = Math.round(Math.max(0, Math.min(1, weak)) * 255);   // 右馬達(輕)
-  common[3] = Math.round(Math.max(0, Math.min(1, strong)) * 255); // 左馬達(重)
-  common[38] = 0x04;                           // valid_flag2:新版韌體的 vibration2
   const id = hidBT ? 0x31 : 0x02;
   const descLen = hidOutputReports().get(id);
   const cands = [...new Set([hidLenOk, descLen, hidBT ? 77 : 47, hidBT ? 546 : 62].filter(Boolean))];
@@ -221,6 +223,56 @@ async function hidRumble(strong, weak) {
   }
   throw new Error(`寫入失敗,報告 0x${id.toString(16).padStart(2, "0")} 已試長度:${tried.join("、")}`);
 }
+
+// strong / weak:0 ~ 1(strong = 左側重馬達,weak = 右側輕馬達)
+async function hidRumble(strong, weak) {
+  const common = new Uint8Array(47);
+  common[0] = 0x01 | 0x02;                     // valid_flag0:compatible vibration + haptics select
+  common[2] = Math.round(Math.max(0, Math.min(1, weak)) * 255);   // 右馬達(輕)
+  common[3] = Math.round(Math.max(0, Math.min(1, strong)) * 255); // 左馬達(重)
+  common[38] = 0x04;                           // valid_flag2:新版韌體的 vibration2
+  await hidSend(common);
+}
+
+// ===== 自適應扳機 =====
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// 回傳 11 bytes:[模式, 參數 × 10]
+function triggerEffect(kind, p) {
+  const d = new Uint8Array(11);
+  const zonesFrom = (pos) => { let m = 0; for (let i = pos; i < 10; i++) m |= 1 << i; return m; };
+  const strengthZones = (pos, s) => { let f = 0; for (let i = pos; i < 10; i++) f = (f | (((s - 1) & 7) << (3 * i))) >>> 0; return f; };
+  const putU32 = (off, v) => { d[off] = v & 0xff; d[off + 1] = (v >>> 8) & 0xff; d[off + 2] = (v >>> 16) & 0xff; d[off + 3] = (v >>> 24) & 0xff; };
+
+  if (kind === "off") { d[0] = 0x05; return d; }      // 重設
+  if (kind === "zero") { return d; }                   // 全 0 = 無效果
+  const str = clamp(p.str, 1, 8);
+  if (kind === "feedback") {                           // 持續阻力
+    const pos = clamp(p.pos, 0, 9), z = zonesFrom(pos);
+    d[0] = 0x21; d[1] = z & 0xff; d[2] = (z >> 8) & 0xff;
+    putU32(3, strengthZones(pos, str));
+  } else if (kind === "weapon") {                      // 武器:卡住後釋放
+    const start = clamp(p.pos, 2, 7), end = clamp(p.end, start + 1, 8);
+    const z = (1 << start) | (1 << end);
+    d[0] = 0x25; d[1] = z & 0xff; d[2] = (z >> 8) & 0xff; d[3] = str - 1;
+  } else if (kind === "vibration") {                   // 震動扳機
+    const pos = clamp(p.pos, 0, 9), z = zonesFrom(pos);
+    d[0] = 0x26; d[1] = z & 0xff; d[2] = (z >> 8) & 0xff;
+    putU32(3, strengthZones(pos, str));
+    d[9] = clamp(p.freq, 1, 255);
+  }
+  return d;
+}
+
+// side:"left" | "right" | "both"
+async function hidTrigger(side, kind, p) {
+  const eff = triggerEffect(kind, p || {});
+  const common = new Uint8Array(47);
+  if (side !== "left")  { common[0] |= 0x04; common.set(eff, 10); } // 右扳機 L2/R2 的 R2
+  if (side !== "right") { common[0] |= 0x08; common.set(eff, 21); } // 左扳機 L2
+  await hidSend(common);
+}
+
 // 外型仿 Gamepad 的 vibrationActuator,讓上面的測試可以共用
 const hidActuator = {
   playEffect: async (_type, p) => {
@@ -276,15 +328,158 @@ $("vstop").onclick = async () => {
 };
 
 // ===== 電量 + WebHID 連接 =====
+// ===== 觸控板 =====
+const TP_W = 1919, TP_H = 1079, TP_COLS = 16, TP_ROWS = 9;
+const touch = [{ active: false, x: 0, y: 0 }, { active: false, x: 0, y: 0 }];
+const tpCells = new Set();
+let tpSeen = false;
+
 function onHidReport(e) {
   if (e.reportId !== 0x01 && e.reportId !== 0x31) return;
-  const idx = e.reportId === 0x31 ? 53 : 52; // 藍牙 53 / USB 52
-  if (e.data.byteLength <= idx) return;
-  const b = e.data.getUint8(idx);
-  const level = Math.min((b & 0x0f) * 10 + 5, 100);
-  const state = ["放電中", "充電中", "已充飽"][b >> 4] ?? "未知";
-  $("battery").textContent = `電量:${level}%(${state})`;
+  const base = e.reportId === 0x31 ? 1 : 0;    // 藍牙資料多 1 byte
+  const d = e.data;
+
+  // 觸控板:兩個接觸點,每個 4 bytes
+  if (d.byteLength >= base + 40) {
+    for (let i = 0; i < 2; i++) {
+      const o = base + 32 + i * 4;
+      const c = d.getUint8(o), b2 = d.getUint8(o + 2);
+      const t = touch[i];
+      t.active = !(c & 0x80);
+      t.x = d.getUint8(o + 1) | ((b2 & 0x0f) << 8);
+      t.y = (b2 >> 4) | (d.getUint8(o + 3) << 4);
+      if (t.active) {
+        tpSeen = true;
+        const cx = Math.min(TP_COLS - 1, Math.floor((t.x / (TP_W + 1)) * TP_COLS));
+        const cy = Math.min(TP_ROWS - 1, Math.floor((t.y / (TP_H + 1)) * TP_ROWS));
+        tpCells.add(cy * TP_COLS + cx);
+      }
+    }
+  }
+
+  // 電量
+  const idx = base + 52;
+  if (d.byteLength > idx) {
+    const b = d.getUint8(idx);
+    const level = Math.min((b & 0x0f) * 10 + 5, 100);
+    const state = ["放電中", "充電中", "已充飽"][b >> 4] ?? "未知";
+    $("battery").textContent = `電量:${level}%(${state})`;
+  }
 }
+
+function drawTouchpad() {
+  const cv = $("tpCanvas"), c = cv.getContext("2d");
+  const W = cv.width, H = cv.height, cw = W / TP_COLS, ch = H / TP_ROWS;
+  c.clearRect(0, 0, W, H);
+  c.fillStyle = "rgba(61,220,132,.45)";
+  for (const k of tpCells) c.fillRect((k % TP_COLS) * cw, Math.floor(k / TP_COLS) * ch, cw, ch);
+  c.strokeStyle = "#2a2f3b"; c.lineWidth = 1;
+  for (let i = 0; i <= TP_COLS; i++) { c.beginPath(); c.moveTo(i * cw, 0); c.lineTo(i * cw, H); c.stroke(); }
+  for (let j = 0; j <= TP_ROWS; j++) { c.beginPath(); c.moveTo(0, j * ch); c.lineTo(W, j * ch); c.stroke(); }
+  const colors = ["#ffd23f", "#4dd8ff"];
+  touch.forEach((t, i) => {
+    const dot = $("tpd" + i);
+    if (t.active) {
+      c.fillStyle = colors[i]; c.strokeStyle = "#fff"; c.lineWidth = 2;
+      c.beginPath(); c.arc((t.x / TP_W) * W, (t.y / TP_H) * H, 11, 0, Math.PI * 2); c.fill(); c.stroke();
+      dot.style.display = "";
+      dot.setAttribute("cx", 320 + (t.x / TP_W) * 260);
+      dot.setAttribute("cy", 160 + (t.y / TP_H) * 100);
+    } else {
+      dot.style.display = "none";
+    }
+  });
+  const total = TP_COLS * TP_ROWS;
+  let msg;
+  if (!hidDev) msg = "請先按「連接手把(WebHID)」,觸控板的座標只能透過 WebHID 讀取。";
+  else if (!tpSeen) msg = "已連接,請用手指在觸控板上滑動。";
+  else {
+    const f = touch.map((t, i) => (t.active ? `手指${i + 1} (${t.x}, ${t.y})` : `手指${i + 1} 未接觸`)).join("  ｜  ");
+    msg = `${f}  ｜  覆蓋 ${tpCells.size}/${total}(${Math.round((tpCells.size / total) * 100)}%)`;
+  }
+  $("tpInfo").textContent = msg;
+}
+$("tpReset").onclick = () => { tpCells.clear(); };
+
+// ===== 自適應扳機測試介面 =====
+const TPARAMS = [
+  { id: "tpos",  label: "起點(0 = 一壓就有感覺,9 = 壓到底才有)", min: 0, max: 9, val: 2 },
+  { id: "tend",  label: "結束位置(只有武器扳機用)", min: 3, max: 8, val: 6 },
+  { id: "tstr",  label: "強度(1 ~ 8)", min: 1, max: 8, val: 6 },
+  { id: "tfreq", label: "頻率(只有震動扳機用,1 ~ 255)", min: 1, max: 255, val: 40 },
+];
+TPARAMS.forEach((p) => {
+  const row = document.createElement("div");
+  row.className = "vrow";
+  row.innerHTML = `<span class="vname">${p.label}</span>
+    <input type="range" id="${p.id}" min="${p.min}" max="${p.max}" step="1" value="${p.val}">
+    <b class="vnum" id="${p.id}v">${p.val}</b>`;
+  $("tparams").appendChild(row);
+  $(p.id).addEventListener("input", () => { $(p.id + "v").textContent = $(p.id).value; });
+});
+const tparam = () => ({ pos: +$("tpos").value, end: +$("tend").value, str: +$("tstr").value, freq: +$("tfreq").value });
+
+const TTESTS = [
+  { id: "feedback", kind: "feedback",  name: "持續阻力(壓下去一路有阻力)" },
+  { id: "weapon",   kind: "weapon",    name: "武器扳機(壓到某點像卡住,再突然放開)" },
+  { id: "vibrate",  kind: "vibration", name: "震動扳機(壓下去扳機會震動)" },
+];
+const tmark = {};
+function renderT() {
+  TTESTS.forEach((t) => {
+    const v = tmark[t.id], el = $("tres-" + t.id);
+    el.textContent = v === true ? "✓ 有感覺" : v === false ? "✗ 沒感覺" : "未標記";
+    el.className = "vres " + (v === true ? "ok" : v === false ? "bad" : "");
+  });
+}
+TTESTS.forEach((t) => {
+  const row = document.createElement("div");
+  row.className = "vrow";
+  row.innerHTML = `<span class="vname">${t.name}</span>
+    <button data-trun="${t.id}">測試</button>
+    <button class="mk" data-tmark="${t.id}:1">✓ 有感覺</button>
+    <button class="mk" data-tmark="${t.id}:0">✗ 沒感覺</button>
+    <span class="vres" id="tres-${t.id}"></span>`;
+  $("ttests").appendChild(row);
+});
+renderT();
+
+$("ttests").onclick = async (e) => {
+  const run = e.target.dataset.trun, mark = e.target.dataset.tmark;
+  if (mark) { const [id, v] = mark.split(":"); tmark[id] = v === "1"; renderT(); return; }
+  if (!run) return;
+  if (!hidDev) { $("tmsg").textContent = "請先按「連接手把(WebHID:電量/震動)」授權手把,自適應扳機要透過 WebHID 控制。"; return; }
+  const t = TTESTS.find((x) => x.id === run), side = $("tside").value;
+  try {
+    await hidTrigger(side, t.kind, tparam());
+    const where = side === "both" ? "L2 和 R2" : side === "left" ? "L2" : "R2";
+    $("tmsg").textContent = `已套用「${t.name}」,請用手指慢慢壓 ${where} 感受。測完請按「關閉扳機效果」。`;
+  } catch (err) {
+    $("tmsg").textContent = "套用失敗:" + (err.name ? err.name + ": " : "") + err.message;
+  }
+};
+
+$("toff").onclick = async () => {
+  if (!hidDev) { $("tmsg").textContent = "WebHID 尚未連接。"; return; }
+  try {
+    await hidTrigger("both", "off");
+    await sleep(60);
+    await hidTrigger("both", "zero");
+    $("tmsg").textContent = "已關閉扳機效果。";
+  } catch (err) { $("tmsg").textContent = "關閉失敗:" + err.message; }
+};
+
+// ===== 重置全部測試結果(v5、v6 誤刪,這版補回)=====
+$("reset").onclick = () => {
+  tested.clear();
+  triggerMax = { 6: 0, 7: 0 };
+  range = { 0: [0, 0], 1: [0, 0], 2: [0, 0], 3: [0, 0] };
+  Object.keys(vmark).forEach((k) => delete vmark[k]);
+  renderV();
+  Object.keys(tmark).forEach((k) => delete tmark[k]);
+  renderT();
+  tpCells.clear();
+};
 
 async function attachHid(device) {
   if (!device.opened) await device.open();

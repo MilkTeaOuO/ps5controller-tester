@@ -61,7 +61,7 @@
 </style>
 </head>
 <body>
-  <h1>DualSense 手把測試器 <small id="ver" style="font-size:12px;color:#9aa3b5;font-weight:400">index v6</small></h1>
+  <h1>DualSense 手把測試器 <small id="ver" style="font-size:12px;color:#9aa3b5;font-weight:400">index v7</small></h1>
   <div id="status">請用 USB 或藍牙連接手把,然後按任意鍵喚醒。</div>
   <div class="legend">
     <span><span class="chip"></span>未按</span>
@@ -104,6 +104,8 @@
 
       <!-- 觸控板(寬度與兩支搖桿相當,向下加長) -->
       <g class="btn" data-btn="17"><rect class="shape" x="320" y="160" width="260" height="100" rx="18"/><text x="450" y="210">觸控板</text></g>
+      <circle id="tpd0" cx="320" cy="160" r="8" fill="#ffd23f" stroke="#fff" stroke-width="2" style="display:none;pointer-events:none"/>
+      <circle id="tpd1" cx="320" cy="160" r="8" fill="#4dd8ff" stroke="#fff" stroke-width="2" style="display:none;pointer-events:none"/>
 
       <!-- Create / Options(往上,與觸控板上緣對齊) -->
       <g class="btn" data-btn="8"><rect class="shape" x="289" y="165" width="12" height="30" rx="6"/><text class="ext" x="295" y="211">Create</text></g>
@@ -170,6 +172,24 @@
       <div id="vtests"></div>
       <div class="mono wait" id="vmsg"></div>
     </div>
+    <div class="card" style="flex-basis:100%">
+      <h2>自適應扳機測試(先連接 WebHID,按「測試」後用手指慢慢壓 L2 / R2 感受阻力)</h2>
+      <div class="vrow" style="border-top:0">
+        <label class="vname" style="flex:0 1 auto">測試哪一側
+          <select id="tside"><option value="both">左右兩側</option><option value="left">只有左側 L2</option><option value="right">只有右側 R2</option></select>
+        </label>
+        <button id="toff" class="ghost">關閉扳機效果</button>
+      </div>
+      <div id="tparams"></div>
+      <div id="ttests"></div>
+      <div class="mono wait" id="tmsg"></div>
+    </div>
+    <div class="card" style="flex-basis:100%">
+      <h2>觸控板測試(先連接 WebHID,手指在觸控板上滑動,走過的格子會變綠)</h2>
+      <canvas id="tpCanvas" width="480" height="270" style="width:100%;max-width:480px;background:#14161c;border-radius:10px;display:block;margin-bottom:8px"></canvas>
+      <div class="mono" id="tpInfo" style="font-size:13px;margin-bottom:8px"></div>
+      <button id="tpReset" class="ghost">重置觸控板</button>
+    </div>
   </div>
 
   <script>
@@ -179,6 +199,6 @@
       if (s) { s.style.color = "#ffb84d"; s.textContent = "程式錯誤:" + (e.message || "tester.js 載入失敗(找不到檔案)"); }
     }, true);
   </script>
-  <script src="tester.js?v=6"></script>
+  <script src="tester.js?v=7"></script>
 </body>
 </html>
